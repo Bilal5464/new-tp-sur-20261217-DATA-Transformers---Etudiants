@@ -1,0 +1,121 @@
+# =====================================================================
+#  Pile Docker du module SQL S1 — PostgreSQL 16
+# ---------------------------------------------------------------------
+#  Ce dossier (compose.yml + scripts/) est AUTONOME : il est à la fois
+#  utilisé pour la préparation du cours ET distribuable tel quel aux
+#  étudiants (copier le dossier "docker", rien d'autre n'est requis).
+#
+#  Conçue pour être *isolée* des autres conteneurs (PHP, Bloc2, Bloc3…) :
+#    - nom de projet propre ......... sql-cours
+#    - nom de conteneur propre ...... sql_cours_db
+#    - port hôte inhabituel ......... 5440  (5432/5433 sont souvent déjà pris)
+#    - volume de données propre ..... sql_cours_pgdata
+#  Aucun risque de doublon tant que ces 4 éléments restent uniques.
+#
+#  DÉMARRER — depuis CE dossier (module-sql-s1/docker) :
+#    docker compose up -d
+#  …ou depuis la racine du module :
+#    docker compose -f docker/compose.yml up -d
+#  VOIR LE COMPTE RENDU DU CHARGEMENT :
+#    docker logs sql_cours_init
+#  ARRÊTER (les données restent) :
+#    docker compose down
+#  TOUT REMETTRE À ZÉRO (⚠ efface les données) :
+#    docker compose down -v
+# =====================================================================
+
+name: sql-cours          # nom de projet Compose dédié (évite tout mélange)
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: sql_cours_db          # nom unique et parlant
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: prof_sio
+      POSTGRES_PASSWORD: prof_sio         # base LOCALE d'apprentissage
+      POSTGRES_DB: sql_cours
+      TZ: Europe/Paris
+    ports:
+      # hôte:conteneur — on expose 5440 côté PC pour ne PAS entrer en
+      # conflit avec un autre PostgreSQL déjà sur 5432 ou 5433.
+      - "5440:5432"
+    volumes:
+      # 1) Persistance des données dans un volume nommé dédié.
+      - sql_cours_pgdata:/var/lib/postgresql/data
+      # (Les jeux de données sont chargés par le service "init" ci-dessous.)
+    healthcheck:
+      # -h 127.0.0.1 : on teste le vrai serveur (TCP), pas le serveur
+      # temporaire que Postgres lance pendant sa toute première initialisation.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U prof_sio -d sql_cours"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # -------------------------------------------------------------------
+  #  Chargement AUTOMATIQUE des jeux de données à CHAQUE "up".
+  #  TOUS les fichiers ./scripts/*.sql sont passés en revue — il suffit
+  #  de déposer un nouveau .sql dans ./scripts pour qu'il soit pris en
+  #  compte, rien à déclarer ici.
+  #
+  #  Pour chaque script, on lit :
+  #    - le nom du schéma  (ligne "CREATE SCHEMA IF NOT EXISTS xxx")
+  #    - sa version        (ligne "-- VERSION : n", absente = 1)
+  #  puis :
+  #    - schéma absent ............. le script est exécuté (nouveau jeu)
+  #    - version du fichier > version chargée ... le script est REJOUÉ
+  #                                  (⚠ ce schéma est remis à neuf)
+  #    - sinon ..................... on n'y touche pas (le travail en
+  #                                  cours est conservé)
+  #  Les versions chargées sont notées dans la table public.jeux_charges.
+  #  Pour pousser une mise à jour d'un jeu, augmenter son numéro de
+  #  VERSION dans le fichier .sql.
+  #  Pour recharger un jeu "propre" : DROP SCHEMA xxx CASCADE; puis
+  #  relancer "docker compose up -d".
+  # -------------------------------------------------------------------
+  init:
+    image: postgres:16-alpine
+    container_name: sql_cours_init
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGUSER: prof_sio
+      PGPASSWORD: prof_sio
+      PGDATABASE: sql_cours
+      PGOPTIONS: "-c client_min_messages=warning"
+    volumes:
+      # Un seul dossier : tout ce qui est dans ./scripts est chargé.
+      - ./scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        psql -q -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS public.jeux_charges (schema_nom text PRIMARY KEY, version int NOT NULL, charge_le timestamptz NOT NULL DEFAULT now())" || exit 1
+        for f in /scripts/*.sql; do
+          [ -e "$$f" ] || { echo "(aucun script dans ./scripts)"; break; }
+          n=$$(basename "$$f")
+          s=$$(sed -n 's/.*CREATE SCHEMA IF NOT EXISTS \([A-Za-z0-9_]*\).*/\1/Ip' "$$f" | head -n 1)
+          if [ -z "$$s" ]; then echo "?  $$n : aucun CREATE SCHEMA trouvé, ignoré"; continue; fi
+          v=$$(sed -n 's/^-- *VERSION *: *\([0-9][0-9]*\).*/\1/Ip' "$$f" | head -n 1)
+          v=$${v:-1}
+          present=$$(psql -tAc "SELECT 1 FROM pg_namespace WHERE nspname = '$$s'")
+          connue=$$(psql -tAc "SELECT version FROM public.jeux_charges WHERE schema_nom = '$$s'")
+          # Schéma déjà là mais jamais noté = installé avant l'arrivée des versions.
+          if [ "$$present" = "1" ] && [ -z "$$connue" ]; then connue=1; fi
+          if [ "$$present" != "1" ]; then
+            echo "+  $$s : chargement (v$$v, $$n)"
+          elif [ "$$connue" -lt "$$v" ]; then
+            echo "^  $$s : mise à jour v$$connue -> v$$v ($$n)"
+          else
+            echo "=  $$s : à jour (v$$connue)"
+            psql -q -c "INSERT INTO public.jeux_charges (schema_nom, version) VALUES ('$$s', $$connue) ON CONFLICT DO NOTHING"
+            continue
+          fi
+          psql -q -v ON_ERROR_STOP=1 --single-transaction -f "$$f" || exit 1
+          psql -q -v ON_ERROR_STOP=1 -c "INSERT INTO public.jeux_charges (schema_nom, version) VALUES ('$$s', $$v) ON CONFLICT (schema_nom) DO UPDATE SET version = EXCLUDED.version, charge_le = now()" || exit 1
+        done
+
+volumes:
+  sql_cours_pgdata:

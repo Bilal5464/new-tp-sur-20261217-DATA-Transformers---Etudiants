@@ -1,0 +1,36 @@
+TP 10 - Transformers : un mini-ChatGPT en SQL
+Reponses aux questions du TP
+
+Partie 1 - Predire le mot suivant
+
+P4 :
+Le mot le plus probable apres "le" est celui qui arrive en premiere ligne de la requete P4 (avec la probabilite la plus haute).
+Resultat observe : [a completer avec le mot et sa proba]
+
+Partie 2 - Les embeddings
+
+M1 :
+En triant les mots par x, on remarque que des mots proches dans le texte ou sur la carte se regroupent par theme (foot, nourriture, informatique, justice).
+Familles reperees : [a completer avec les mots observes dans ta table embedding]
+
+M3 :
+Les voisins les plus proches de "ballon" ont un rapport avec le football si les mots affiches en tete appartiennent au champ lexical du foot (par exemple but, terrain, gardien, tir...).
+Resultat observe : [oui/non + citer les 4 mots proches et leurs distances]
+
+M4 :
+Le mot le plus proche de "pizza" est celui qui a la plus petite distance dans la requete M4 (en principe "kebab" plutot que "routeur" car ils font partie de la meme famille alimentaire).
+Resultat observe : distance vers kebab = [valeur], distance vers routeur = [valeur] -> plus proche de [kebab/routeur].
+
+Partie 3 - L attention
+
+T1 :
+Avec q = (1.2, 0.2) ("de qui parle-t-on ?"), le mot en tete est celui qui a le score le plus eleve sur k_personne (avec un petit apport de k_frappe).
+Mot en tete : [a completer avec le mot et le score]
+
+T2 :
+Avec le softmax pour q = (1.2, 0.2), l attention se concentre sur le mot avec le poids le plus proche de 1 (celui qui designe la personne). C est coherent pour repondre a "qui ?" car le poids favorise la dimension personne.
+Mot qui concentre l attention : [a completer avec le mot et son poids]
+
+T3 :
+Avec q = (0.2, 1.2) ("de quelle action parle-t-on ?"), l attention se deplace vers le mot lie a l action ou au tir (k_frappe). Cela montre que le mecanisme d attention change de cible selon la question posee.
+Nouveau mot en tete : [a completer avec le mot et son poids]
